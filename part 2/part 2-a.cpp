@@ -1,115 +1,99 @@
-#include <iostream>
-using namespace std;
-
-// node used in the priority queue linked list
-struct PQNode
-{
-	unsigned char ch;
-	long long freq;
-	PQNode* next;
-
-	PQNode(unsigned char c = '\0', long long f = 0)
-	{
-		ch = c;
-		freq = f;
-		next = nullptr;
-	}
-};
-
-// Priority queue as a sorted linked list (smallest freq first)
-class PriorityQueue
+// 2.a and 2.b: Min Heap implemented using a fixed array
+class MinHeap
 {
 private:
-	PQNode* header;
-	int count;
+    static const int MAX_SIZE = 256;
+    HuffmanNode* data[MAX_SIZE];
+    int size = 0;
+
+    bool Less(const HuffmanNode* a, const HuffmanNode* b) const
+    {
+        if (a->freq != b->freq)
+            return a->freq < b->freq;
+
+        return (a->ch & 0xFF) < (b->ch & 0xFF);
+    }
+
+    void Swap(int i, int j)
+    {
+        HuffmanNode* temp = data[i];
+        data[i] = data[j];
+        data[j] = temp;
+    }
+
+    void HeapifyUp(int i)
+    {
+        while (i > 0)
+        {
+            int parent = (i - 1) / 2;
+
+            if (!Less(data[i], data[parent]))
+                break;
+
+            Swap(i, parent);
+            i = parent;
+        }
+    }
+
+    void HeapifyDown(int i)
+    {
+        while (true)
+        {
+            int left = 2 * i + 1;
+            int right = 2 * i + 2;
+            int smallest = i;
+
+            if (left < size && Less(data[left], data[smallest]))
+                smallest = left;
+
+            if (right < size && Less(data[right], data[smallest]))
+                smallest = right;
+
+            if (smallest == i)
+                break;
+
+            Swap(i, smallest);
+            i = smallest;
+        }
+    }
 
 public:
-	PriorityQueue()
-	{
-		header = nullptr;
-		count = 0;
-	}
+    bool Empty() const
+    {
+        return size == 0;
+    }
 
-	// Frees all remaining PQNode elements in the queue
-	~PriorityQueue()
-	{
-		while (header != nullptr)
-		{
-			PQNode* tmp = header;
-			header = header->next;
-			delete tmp;
-		}
-	}
+    int Size() const
+    {
+        return size;
+    }
 
-	bool isEmpty() const
-	{
-		return (header == nullptr);
-	}
+    bool Push(HuffmanNode* node)
+    {
+        if (size >= MAX_SIZE)
+            return false;
 
-	int getSize() const
-	{
-		return count;
-	}
+        data[size] = node;
+        HeapifyUp(size);
+        size++;
 
-	// Sorted insert: keep the list ascending by frequency
-	void Enqueue(unsigned char c, long long f)
-	{
-		PQNode* tmp = new PQNode(c, f);
+        return true;
+    }
 
-		// Goes at the front if the queue is empty or this node is the smallest
-		if (header == nullptr || f < header->freq)
-		{
-			tmp->next = header;
-			header = tmp;
-			count++;
-			return;
-		}
+    HuffmanNode* Pop()
+    {
+        if (size == 0)
+            return nullptr;
 
-		// Otherwise walk until we find where it belongs
-		PQNode* it = header;
-		while (it->next != nullptr && it->next->freq <= f)
-		{
-			it = it->next;
-		}
+        HuffmanNode* top = data[0];
+        size--;
 
-		tmp->next = it->next;
-		it->next = tmp;
-		count++;
-	}
+        if (size > 0)
+        {
+            data[0] = data[size];
+            HeapifyDown(0);
+        }
 
-	// The smallest node is always at the front, so this is O(1)
-	PQNode* Dequeue()
-	{
-		if (header == nullptr)
-			return nullptr;
-
-		PQNode* minNode = header;
-		header = header->next;
-		minNode->next = nullptr;
-		count--;
-
-		return minNode;
-	}
-
-	void Display() const
-	{
-		PQNode* it = header;
-		while (it != nullptr)
-		{
-			if (it->ch == ' ')
-				cout << "[Space]";
-			else if (it->ch == '\n')
-				cout << "\\n";
-			else if (it->ch == '\r')
-				cout << "\\r";
-			else if (it->ch == '\t')
-				cout << "\\t";
-			else
-				cout << it->ch;
-
-			cout << ":" << it->freq << " -> ";
-			it = it->next;
-		}
-		cout << "NULL\n";
-	}
+        return top;
+    }
 };

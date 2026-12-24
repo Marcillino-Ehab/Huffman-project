@@ -1,5 +1,6 @@
 // CLI:  Application.exe -c inputfile
 //       Application.exe -d filename
+// ai helper
 int wmain(int argc, wchar_t* argv[])
 {
     if (argc == 3)

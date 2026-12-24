@@ -1,0 +1,932 @@
+#include <windows.h>
+#include <commdlg.h>
+#include <cwctype>
+#include <iostream>
+#include <fstream>
+#include <string>
+#include <filesystem>
+
+using namespace std;
+
+// 1.a: Select a text file
+// Opens a file dialog. forDecompress = true -> default filter is .com files
+wstring selectFile(bool forDecompress = false)
+{
+    wchar_t filename[MAX_PATH] = L"";
+
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+
+    // the user can switch between the filters from the dropdown
+    ofn.lpstrFilter =
+        L"All files (*.*)\0*.*\0"
+        L"Text files (*.txt)\0*.txt\0"
+        L"Compressed files (*.com)\0*.com\0";
+
+    // 1 = All files, 3 = Compressed files
+    ofn.nFilterIndex = forDecompress ? 3 : 1;
+
+    ofn.lpstrFile = filename;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrTitle = forDecompress ? L"Select a compressed (.com) file"
+                                   : L"Select a file to compress";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
+
+    if (GetOpenFileNameW(&ofn))
+        return wstring(filename);
+
+    return L"";
+}
+// prints a path safely even if it contains non-ASCII characters
+string SafeName(const filesystem::path& p)
+{
+    string s;
+    for (wchar_t wc : p.filename().wstring())
+        s += (wc < 128) ? static_cast<char>(wc) : '?';
+    return s;
+}
+// 1.b, 1.c, 1.d: Frequency table
+class FrequencyTable
+{
+private:
+    int freq[256]{};
+
+    string DisplayName(int c) const        // c = 0..255
+    {
+        if (c == '\n') return "'\\n' (newline)";
+        if (c == '\t') return "'\\t' (tab)";
+        if (c == ' ')  return "' ' (space)";
+        if (c == '\r') return "'\\r' (carriage return)";
+
+        if (c >= 32 && c <= 126)
+            return string("'") + static_cast<char>(c) + "'";
+
+        return to_string(c) + " (non-printable)";
+    }
+
+public:
+    bool BuildTable(const wstring& filename)
+    {
+        for (int i = 0; i < 256; i++)
+            freq[i] = 0;
+
+        ifstream inFile(filesystem::path(filename), ios::binary);
+
+        if (!inFile.is_open())
+        {
+            cerr << "Error opening file!\n";
+            return false;
+        }
+
+        char buffer[4096];
+
+        while (inFile.read(buffer, sizeof(buffer)) || inFile.gcount() > 0)
+        {
+            streamsize n = inFile.gcount();
+
+            for (streamsize i = 0; i < n; i++)
+                freq[buffer[i]]++;          
+        }
+
+        return true;
+    }
+
+    int GetFrequency(int c) const
+    {
+        return freq[c ];
+    }
+
+    int TotalCount() const
+    {
+        int total = 0;
+
+        for (int i = 0; i < 256; i++)
+            total += freq[i];
+
+        return total;
+    }
+
+    int UniqueCount() const
+    {
+        int unique = 0;
+
+        for (int i = 0; i < 256; i++)
+            if (freq[i] > 0)
+                unique++;
+
+        return unique;
+    }
+
+    bool IsEmpty() const
+    {
+        return TotalCount() == 0;
+    }
+
+    bool IsSingleChar() const
+    {
+        return UniqueCount() == 1;
+    }
+
+    void PrintTable() const
+    {
+        cout << "\nCharacter Frequency Table:\n";
+
+        for (int i = 0; i < 256; i++)
+        {
+            if (freq[i] > 0)
+                cout << DisplayName(i) << ": " << freq[i] << '\n';
+        }
+
+        cout << "Total unique characters: " << UniqueCount() << '\n';
+        cout << "Total characters counted: " << TotalCount() << '\n';
+    }
+};
+
+// 2.c: Huffman tree node
+struct HuffmanNode
+{
+    char ch;
+    int freq;
+    HuffmanNode* left;
+    HuffmanNode* right;
+
+    HuffmanNode(char c = 0,
+                int f = 0,
+                HuffmanNode* l = nullptr,
+                HuffmanNode* r = nullptr)
+        : ch(c), freq(f), left(l), right(r)
+    {
+    }
+
+    bool IsLeaf() const
+    {
+        return left == nullptr && right == nullptr;
+    }
+};
+
+// 2.a and 2.b: Min Heap implemented using a fixed array
+class MinHeap
+{
+private:
+    static const int MAX_SIZE = 256;
+    HuffmanNode* data[MAX_SIZE];
+    int size = 0;
+
+    bool Less(const HuffmanNode* a, const HuffmanNode* b) const
+    {
+        if (a->freq != b->freq)
+            return a->freq < b->freq;
+
+        return (a->ch & 0xFF) < (b->ch & 0xFF);
+    }
+
+    void Swap(int i, int j)
+    {
+        HuffmanNode* temp = data[i];
+        data[i] = data[j];
+        data[j] = temp;
+    }
+
+    void HeapifyUp(int i)
+    {
+        while (i > 0)
+        {
+            int parent = (i - 1) / 2;
+
+            if (!Less(data[i], data[parent]))
+                break;
+
+            Swap(i, parent);
+            i = parent;
+        }
+    }
+
+    void HeapifyDown(int i)
+    {
+        while (true)
+        {
+            int left = 2 * i + 1;
+            int right = 2 * i + 2;
+            int smallest = i;
+
+            if (left < size && Less(data[left], data[smallest]))
+                smallest = left;
+
+            if (right < size && Less(data[right], data[smallest]))
+                smallest = right;
+
+            if (smallest == i)
+                break;
+
+            Swap(i, smallest);
+            i = smallest;
+        }
+    }
+
+public:
+    bool Empty() const
+    {
+        return size == 0;
+    }
+
+    int Size() const
+    {
+        return size;
+    }
+
+    bool Push(HuffmanNode* node)
+    {
+        if (size >= MAX_SIZE)
+            return false;
+
+        data[size] = node;
+        HeapifyUp(size);
+        size++;
+
+        return true;
+    }
+
+    HuffmanNode* Pop()
+    {
+        if (size == 0)
+            return nullptr;
+
+        HuffmanNode* top = data[0];
+        size--;
+
+        if (size > 0)
+        {
+            data[0] = data[size];
+            HeapifyDown(0);
+        }
+
+        return top;
+    }
+};
+
+// 3.a to 3.e: Build the Huffman tree
+HuffmanNode* BuildHuffmanTree(const FrequencyTable& table)
+{
+    if (table.IsEmpty())
+        return nullptr;
+
+    MinHeap heap;
+
+    for (int i = 0; i < 256; i++)
+    {
+        int f = table.GetFrequency(i);
+
+        if (f > 0)
+        {
+            if (!heap.Push(new HuffmanNode(static_cast<char>(i), f)))
+                return nullptr;
+        }
+    }
+
+    while (heap.Size() > 1)
+    {
+        HuffmanNode* first = heap.Pop();
+        HuffmanNode* second = heap.Pop();
+
+        HuffmanNode* parent = new HuffmanNode(0, first->freq + second->freq, first, second);
+
+        if (!heap.Push(parent))
+        {
+            delete parent;
+            return nullptr;
+        }
+    }
+
+    return heap.Pop();
+}
+
+// Free the Huffman tree
+void FreeTree(HuffmanNode* root)
+{
+    if (root == nullptr)
+        return;
+
+    FreeTree(root->left);
+    FreeTree(root->right);
+    delete root;
+}
+
+// 3.f: Validate the Huffman tree
+bool ValidateNode(const HuffmanNode* node, int& leafCount)
+{
+    if (node == nullptr)
+        return true;
+
+    if (node->IsLeaf())
+    {
+        leafCount++;
+        return true;
+    }
+
+    if (node->left == nullptr || node->right == nullptr)
+        return false;
+
+    if (node->freq != node->left->freq + node->right->freq)
+        return false;
+
+    return ValidateNode(node->left, leafCount) &&
+           ValidateNode(node->right, leafCount);
+}
+
+bool ValidateHuffmanTree(const HuffmanNode* root, const FrequencyTable& table)
+{
+    if (root == nullptr)
+        return table.IsEmpty();
+
+    int leafCount = 0;
+
+    if (!ValidateNode(root, leafCount))
+        return false;
+
+    if (leafCount != table.UniqueCount())
+        return false;
+
+    return root->freq == table.TotalCount();
+}
+
+// 4.a: Generate Huffman codes
+void GenerateCodes(const HuffmanNode* node, const string& current, string codes[256])
+{
+    if (node == nullptr)
+        return;
+
+    if (node->IsLeaf())
+    {
+        // A file with one unique character gets the code "0".
+        codes[node->ch & 0xFF] = current.empty() ? "0" : current;
+        return;
+    }
+
+    GenerateCodes(node->left, current + "0", codes);
+    GenerateCodes(node->right, current + "1", codes);
+}
+
+// 4.b + 4.c: save codes in <original filename>.cod
+// line 1: total number of characters, line 2: number of distinct characters,
+// then one line per character: <byte value> <code>
+bool SaveCodes(const wstring& inputPath, const string codes[256],   int totalChars)
+{
+    filesystem::path codePath(inputPath);
+    codePath += L".cod";                       // document.txt -> document.txt.cod
+
+    ofstream outFile(codePath, ios::binary);
+
+    if (!outFile.is_open())
+    {
+        cerr << "Error: could not create the .cod file.\n";
+        return false;
+    }
+
+    int uniqueCount = 0;
+    for (int i = 0; i < 256; i++)
+        if (!codes[i].empty())
+            uniqueCount++;
+
+    outFile << totalChars << '\n' << uniqueCount << '\n';
+
+    for (int i = 0; i < 256; i++)
+        if (!codes[i].empty())
+            outFile << i << ' ' << codes[i] << '\n';
+
+    if (!outFile)
+    {
+        cerr << "Error while writing the .cod file.\n";
+        return false;
+    }
+
+    cout << "\nCodes saved to: " << codePath.string() << '\n';
+    return true;
+}
+
+// 4.d: read the .cod file without any other information
+bool LoadCodes(const wstring& codPath, string codes[256], int& totalChars)
+{
+    for (int i = 0; i < 256; i++)
+        codes[i].clear();
+
+    ifstream in(filesystem::path(codPath), ios::binary);
+    if (!in.is_open())
+        return false;
+
+    int uniqueCount = 0;
+    if (!(in >> totalChars >> uniqueCount) || totalChars < 0 ||
+        uniqueCount < 0 || uniqueCount > 256)
+        return false;
+
+    for (int k = 0; k < uniqueCount; k++)
+    {
+        int byteValue;
+        string code;
+
+        if (!(in >> byteValue >> code))
+            return false;                      // file is incomplete
+
+        if (byteValue < 0 || byteValue > 255)
+            return false;
+
+        for (char c : code)
+            if (c != '0' && c != '1')
+                return false;                  // corrupted code
+
+        codes[byteValue] = code;
+    }
+
+    return true;
+}
+
+// 5.c: pad the last incomplete byte with zeros and write it
+int WritePadding(ofstream& com, int buffer, int bitCount)
+{
+    if (bitCount == 0)
+        return 0;                              // already on a byte boundary
+
+    int padding = 8 - bitCount;
+    buffer = (buffer << padding) & 0xFF;
+    com.put(static_cast<char>(buffer));
+    return padding;
+}
+
+// 5.a + 5.b: encode the file and write full bytes to the .com file
+// returns the number of padding zeros added (0-7)
+int WriteCompressed(ifstream& in, ofstream& com, const string codes[256])
+{
+    int buffer = 0;       // collects bits until it has 8
+    int bitCount = 0;     // how many bits are in the buffer now
+    char c;
+
+    while (in.get(c))
+    {
+        const string& code = codes[c & 0xFF];
+
+        for (size_t i = 0; i < code.size(); i++)
+        {
+            buffer = ((buffer << 1) | (code[i] - '0')) & 0xFF;
+            bitCount++;
+
+            if (bitCount == 8)
+            {
+                com.put(static_cast<char>(buffer));
+                buffer = 0;
+                bitCount = 0;
+            }
+        }
+    }
+
+    return WritePadding(com, buffer, bitCount);        // 5.c
+}
+
+// 5.d: expected size of the .com file in bytes
+int ExpectedCompressedSize(const string codes[256],  const FrequencyTable& table)
+{
+    int bits = 0;
+    for (int i = 0; i < 256; i++)
+        bits += table.GetFrequency(i) * static_cast<int>(codes[i].length());
+
+    return (bits + 7) / 8;
+}
+
+void PrintCodes(const string codes[256], const FrequencyTable& table)
+{
+    cout << "\nHuffman Codes:\n";
+
+    int totalBits = 0;
+
+    for (int i = 0; i < 256; i++)
+    {
+        if (codes[i].empty())
+            continue;
+
+        if (i == '\n')       cout << "'\\n'";
+        else if (i == '\r')  cout << "'\\r'";
+        else if (i == '\t')  cout << "'\\t'";
+        else if (i == ' ')   cout << "' '";
+        else if (i >= 33 && i <= 126)
+            cout << "'" << static_cast<char>(i) << "'";
+        else
+            cout << i;
+
+        cout << " -> " << codes[i] << '\n';
+
+        totalBits += table.GetFrequency(i) * static_cast<int>(codes[i].length());
+    }
+
+    cout << "Total bits after compression: " << totalBits << '\n';
+    cout << "Total bits before compression: " << table.TotalCount() * 8 << '\n';
+}
+
+// ============================================================
+// Compress
+// ============================================================
+int compress(wstring path)
+ {
+    if (path.empty())
+        path = selectFile();       // 1.a: no path given -> open the dialog
+
+    if (path.empty())
+    {
+        cout << "No file selected.\n";
+        return 0;
+    }
+
+    // 1.b and 1.c
+    FrequencyTable table;
+
+    if (!table.BuildTable(path))
+        return 1;
+
+    // 1.d
+    if (table.IsEmpty())
+    {
+        cout << "The file is empty. Nothing to compress.\n";
+        return 0;
+    }
+
+    if (table.IsSingleChar())
+        cout << "Note: the file contains only one unique character.\n";
+
+    table.PrintTable();
+
+    // 3.a to 3.e
+    HuffmanNode* root = BuildHuffmanTree(table);
+
+    if (root == nullptr)
+    {
+        cerr << "Error: could not build the Huffman tree.\n";
+        return 1;
+    }
+
+    // 3.f
+    if (!ValidateHuffmanTree(root, table))
+    {
+        cerr << "\nError: invalid Huffman tree!\n";
+        FreeTree(root);
+        return 1;
+    }
+
+    cout << "\nHuffman tree is valid.\n";
+
+    // 4.a
+    string codes[256];
+    GenerateCodes(root, "", codes);
+
+    // 5.d: the compressed output must not be larger than the original
+    int original = table.TotalCount();
+    int compressed = ExpectedCompressedSize(codes, table);
+
+    cout << "Original size:   " << original   << " bytes\n";
+    cout << "Compressed size: " << compressed << " bytes\n";
+
+          if (compressed >= original)
+    {
+        cerr << "Compression would not reduce the file size. No output written.\n";
+        FreeTree(root);
+        return 2;
+    }
+    PrintCodes(codes, table);
+
+    // open both files BEFORE writing anything, so we never leave an orphan .cod
+    ifstream in(filesystem::path(path), ios::binary);
+
+    filesystem::path comPath(path);
+    comPath += L".com";                      // document.txt -> document.txt.com
+    ofstream com(comPath, ios::binary);
+
+    if (!in.is_open() || !com.is_open())
+    {
+        cerr << "Error: could not open the input or .com file.\n";
+        FreeTree(root);
+        return 1;
+    }
+
+    // 4.b + 4.c
+    if (!SaveCodes(path, codes, table.TotalCount()))
+    {
+        FreeTree(root);
+        return 1;
+    }
+
+    // 4.d test: reload the .cod file and compare
+    string loaded[256];
+    int loadedTotal = 0;
+    filesystem::path codFile(path);
+    codFile += L".cod";
+
+    if (LoadCodes(codFile.wstring(), loaded, loadedTotal))
+    {
+        bool same = (loadedTotal == table.TotalCount());
+        for (int i = 0; i < 256 && same; i++)
+            if (loaded[i] != codes[i])
+                same = false;
+
+        cout << (same ? "The .cod file was reloaded successfully.\n"
+                      : "Error: reloaded codes do not match!\n");
+    }
+
+    // 5.a + 5.b + 5.c
+    int padding = WriteCompressed(in, com, codes);
+
+    com.close();
+    if (!com.good())
+    {
+        cerr << "Error while writing the .com file.\n";
+        FreeTree(root);
+        return 1;
+    }
+
+    cout << "Compressed file saved to: " << comPath.string() << '\n';
+    cout << "Padding bits added: " << padding << '\n';
+
+    FreeTree(root);
+    return 0;
+}
+
+// ============================================================
+// Decompress
+// ============================================================
+int Decompress(wstring selected, bool askOverwrite = false)
+{
+    // 1) the user selects a previously compressed .com file
+   
+    if (selected.empty())
+        selected = selectFile();   // no path given -> open the dialog
+
+    if (selected.empty())
+    {
+        cout << "No file selected.\n";
+        return 0;
+    }
+
+    filesystem::path comPath(selected);
+    
+    // the selected file must have the .com extension (any letter case)
+    wstring ext = comPath.extension().wstring();
+    for (wchar_t& c : ext)
+        c = static_cast<wchar_t>(towlower(c));
+
+    if (ext != L".com")
+    {
+        cerr << "Error: please select a .com file.\n";
+        return 1;
+    }
+
+    // 2) read the matching .cod file: document.txt.com -> document.txt.cod
+    filesystem::path codPath = comPath;
+    codPath.replace_extension(L".cod");
+
+    string codes[256];
+    int totalChars = 0;
+
+    if (!LoadCodes(codPath.wstring(), codes, totalChars))
+    {
+        cerr << "Error: the matching .cod file is missing or corrupt.\n";
+        return 1;
+    }
+
+    cout << "Selected: " << comPath.string() << '\n';
+    cout << "Original file had " << totalChars << " characters.\n";
+
+    // 3) rebuild the decoding tree from the codes only
+    HuffmanNode* root = nullptr;
+
+    if (totalChars > 0)
+    {
+        root = new HuffmanNode();
+
+        for (int i = 0; i < 256; i++)
+        {
+            if (codes[i].empty())
+                continue;
+
+            HuffmanNode* node = root;
+
+            for (char bit : codes[i])
+            {
+                HuffmanNode*& next = (bit == '0') ? node->left : node->right;
+
+                if (next == nullptr)
+                    next = new HuffmanNode();
+
+                node = next;
+            }
+
+            node->ch = static_cast<char>(i);      // this node is a leaf
+        }
+    }
+
+    // 4) output file keeps the original name: document.txt.com -> document.txt
+    filesystem::path outPath = comPath;
+    outPath.replace_extension(L"");
+
+    // ask before overwriting (must happen BEFORE opening the file for writing)
+       if (askOverwrite && filesystem::exists(outPath))
+    {
+        cout << "File " << outPath.filename().string()
+             << " already exists. Overwrite? (y/n): ";
+        char answer;
+        cin >> answer;
+
+        if (answer != 'y' && answer != 'Y')
+        {
+            cout << "Decompression cancelled.\n";
+            FreeTree(root);
+            return 0;
+        }
+    }
+
+    ifstream in(comPath, ios::binary);
+    ofstream out(outPath, ios::binary);
+
+    if (!in.is_open() || !out.is_open())
+    {
+        cerr << "Error: could not open the .com or the output file.\n";
+        FreeTree(root);
+        return 1;
+    }
+
+    // 5) decode the bits
+    int decoded = 0;
+    const HuffmanNode* curr = root;
+    bool corrupted = false;
+    char byte;
+
+    while (decoded < totalChars && in.get(byte))
+    {
+        int b = byte & 0xFF;
+
+        for (int bit = 7; bit >= 0 && decoded < totalChars; bit--)
+        {
+            curr = (((b >> bit) & 1) == 0) ? curr->left : curr->right;
+
+            if (curr == nullptr)              // bits match no code: corrupted file
+            {
+                corrupted = true;
+                break;
+            }
+
+            if (curr->IsLeaf())
+            {
+                out.put(curr->ch);
+                decoded++;
+                curr = root;
+            }
+        }
+
+        if (corrupted)
+            break;
+    }
+
+    out.close();
+    FreeTree(root);
+
+    if (corrupted || decoded != totalChars)
+    {
+        cerr << "Error: the compressed data is corrupted or incomplete.\n";
+        return 1;
+    }
+
+    cout << "Decompressed " << decoded << " bytes to: " << outPath.string() << '\n';
+    return 0;
+}
+const int MAX_ROUNDS = 5;
+int CompressRecursive(wstring path, bool askContinue = false,int maxRounds = MAX_ROUNDS)
+{
+
+    if (path.empty())
+        path = selectFile();
+    if (path.empty())
+    {
+        cout << "No file selected.\n";
+        return 0;
+    }
+      if (maxRounds < 1 || maxRounds > MAX_ROUNDS)
+        maxRounds = MAX_ROUNDS;
+
+    wstring current = path;
+    int rounds = 0;
+
+    while (rounds < MAX_ROUNDS)
+    {
+        cout << "\n===== Round " << rounds + 1 << " =====\n";
+        int result = compress(current);
+
+        if (result == 2)                // not beneficial: stop
+        {
+            if (rounds == 0)
+                return 1;
+            break;
+        }
+        if (result != 0)
+        {
+            if (rounds == 0)
+                return result;
+            break;
+        }
+        if (!filesystem::exists(current + L".com"))
+        {
+            if (rounds == 0)
+                return 1;               // empty file: nothing was produced
+            break;
+        }
+        current += L".com";
+        rounds++;
+
+        // interactive mode only: ask before starting another round
+        if (askContinue && rounds < MAX_ROUNDS)
+        {
+            cout << "\nRound " << rounds << " done. Compress again? (y/n): ";
+            char answer;
+            cin >> answer;
+            cin.ignore(10000, '\n');
+
+            if (answer != 'y' && answer != 'Y')
+                break;
+        }
+       if (rounds == 0)
+            return 1;
+       
+    }
+
+    ofstream meta(filesystem::path(current + L".meta"));
+    meta << rounds << '\n';
+    meta.close();
+
+    if (!meta)
+    {
+        cerr << "Error: could not write the .meta file.\n";
+        return 1;
+    }
+
+    cout << "\nRounds applied: " << rounds
+         << "\nFinal file: " << SafeName(filesystem::path(current)) << '\n';
+    return 0;
+}
+
+    
+// CLI:  Application.exe -c inputfile
+//       Application.exe -d filename
+int wmain(int argc, wchar_t* argv[])
+{
+    if (argc == 3 || argc == 4)
+    {
+        wstring option = argv[1];
+        wstring file = argv[2];
+        int maxRounds = (argc == 4) ? _wtoi(argv[3]) : MAX_ROUNDS;
+
+        if (option == L"-c") return CompressRecursive(file, false, maxRounds);
+        if (option == L"-d") return Decompress(file, false);
+    }
+
+    if (argc == 3)
+    {
+        wstring option = argv[1];
+        wstring file = argv[2];
+
+        if (option == L"-c") return CompressRecursive(file);
+        if (option == L"-d") return Decompress(file, false);
+    }
+    
+
+    // interactive menu: dialogs, overwrite question, and the window stays open
+        // interactive menu: stays open and returns to the menu after every operation
+    if (argc == 1)
+    {
+        while (true)
+        {
+            cout << "\n==============================\n"
+                 << "1) Compress a file\n"
+                 << "2) Decompress a file\n"
+                 << "3) Exit\n"
+                 << "Choice: ";
+
+            int choice = 0;
+            if (!(cin >> choice))
+            {
+                cin.clear();                        // not a number: reset the input
+                cin.ignore(10000, '\n');
+                cout << "Invalid choice.\n";
+                continue;
+            }
+            cin.ignore(10000, '\n');                // clear the leftover newline
+
+            if (choice == 3)
+                break;
+            if (choice == 1)
+                CompressRecursive(L"",true);             // opens the dialog each time
+            else if (choice == 2)
+                Decompress(L"", true);
+            else
+                cout << "Invalid choice.\n";
+        }    
+      
+        return 0;
+    }                                               // end of if (argc == 1)
+    cout << "Usage:\n"
+         << "  Application.exe -c inputfile\n"
+         << "  Application.exe -d filename\n";
+    return 1;
+}

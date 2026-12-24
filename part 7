@@ -1,0 +1,210 @@
+#include <iostream>
+#include <fstream>
+#include <string>
+#include <vector>
+#include <queue>
+#include <iterator>
+using namespace std;
+
+// ---------- Huffman tree ----------
+struct Node {
+    int ch;          // byte value 0-255, or -1 for internal nodes
+    int freq;
+    Node* left;
+    Node* right;
+    Node(int c, int f, Node* l = nullptr, Node* r = nullptr)
+        : ch(c), freq(f), left(l), right(r) {}
+};
+
+struct Compare {     // smallest frequency comes out first
+    bool operator()(Node* a, Node* b) { return a->freq > b->freq; }
+};
+
+bool isLeaf(Node* n) { return n->left == nullptr && n->right == nullptr; }
+
+void makeCodes(Node* n, string code, string codes[]) {
+    if (n == nullptr) return;
+    if (isLeaf(n)) { codes[n->ch] = code; return; }
+    makeCodes(n->left,  code + "0", codes);
+    makeCodes(n->right, code + "1", codes);
+}
+
+void freeTree(Node* n) {
+    if (n == nullptr) return;
+    freeTree(n->left);
+    freeTree(n->right);
+    delete n;
+}
+
+// ---------- File name helpers ----------
+string getBase(const string& path) {          // "dir/test.txt" -> "dir/test"
+    size_t dot = path.find_last_of('.');
+    size_t slash = path.find_last_of("/\\");
+    if (dot == string::npos || (slash != string::npos && dot < slash)) return path;
+    return path.substr(0, dot);
+}
+
+string getExt(const string& path) {           // "dir/test.txt" -> ".txt"
+    size_t dot = path.find_last_of('.');
+    size_t slash = path.find_last_of("/\\");
+    if (dot == string::npos || (slash != string::npos && dot < slash)) return "";
+    return path.substr(dot);
+}
+
+bool readFile(const string& path, string& data) {
+    ifstream in(path, ios::binary);
+    if (!in) return false;
+    data.assign(istreambuf_iterator<char>(in), istreambuf_iterator<char>());
+    return true;
+}
+
+// ---------- Compression ----------
+bool compress(const string& path) {
+    string data;
+    if (!readFile(path, data)) {
+        cerr << "Error: cannot open " << path << "\n";
+        return false;
+    }
+
+    // 1. count frequencies
+    int freq[256] = {0};
+    for (char c : data) freq[(unsigned char)c]++;
+
+    // 2. build the Huffman tree
+    priority_queue<Node*, vector<Node*>, Compare> pq;
+    for (int i = 0; i < 256; i++)
+        if (freq[i] > 0) pq.push(new Node(i, freq[i]));
+
+    Node* root = nullptr;
+    while (!pq.empty()) {
+        Node* a = pq.top(); pq.pop();
+        if (pq.empty()) { root = a; break; }
+        Node* b = pq.top(); pq.pop();
+        pq.push(new Node(-1, a->freq + b->freq, a, b));
+    }
+
+    // 3. make the codes
+    string codes[256];
+    if (root != nullptr) {
+        if (isLeaf(root)) codes[root->ch] = "0";   // file has one distinct byte
+        else makeCodes(root, "", codes);
+    }
+
+    // 4. write the .cod file: size, extension, then "byte code" lines
+    string base = getBase(path);
+    ofstream cod(base + ".cod");
+    if (!cod) { cerr << "Error: cannot write " << base << ".cod\n"; return false; }
+    cod << data.size() << "\n" << getExt(path) << "\n";
+    for (int i = 0; i < 256; i++)
+        if (!codes[i].empty()) cod << i << " " << codes[i] << "\n";
+
+    // 5. write the .com file: all codes joined into bits, packed 8 per byte
+    string bits;
+    for (char c : data) bits += codes[(unsigned char)c];
+
+    string packed;
+    for (size_t i = 0; i < bits.size(); i += 8) {
+        unsigned char byte = 0;
+        for (int j = 0; j < 8; j++) {
+            byte <<= 1;
+            if (i + j < bits.size() && bits[i + j] == '1') byte |= 1;
+        }
+        packed += (char)byte;
+    }
+    ofstream com(base + ".com", ios::binary);
+    if (!com) { cerr << "Error: cannot write " << base << ".com\n"; return false; }
+    com.write(packed.c_str(), packed.size());
+
+    cout << "Compressed " << data.size() << " -> " << packed.size() << " bytes\n";
+    cout << "Created " << base << ".com and " << base << ".cod\n";
+    freeTree(root);
+    return true;
+}
+
+// ---------- Decompression ----------
+bool decompress(const string& path) {
+    string base = getBase(path);
+
+    ifstream cod(base + ".cod");
+    if (!cod) { cerr << "Error: cannot open " << base << ".cod\n"; return false; }
+
+    size_t size = 0;
+    string ext;
+    cod >> size;
+    cod.ignore();            // skip the newline after the size
+    getline(cod, ext);       // original extension (can be empty)
+
+    // rebuild the tree from the code table
+    Node* root = new Node(-1, 0);
+    int ch;
+    string code;
+    while (cod >> ch >> code) {
+        Node* cur = root;
+        for (char c : code) {
+            if (c == '0') {
+                if (cur->left == nullptr) cur->left = new Node(-1, 0);
+                cur = cur->left;
+            } else {
+                if (cur->right == nullptr) cur->right = new Node(-1, 0);
+                cur = cur->right;
+            }
+        }
+        cur->ch = ch;
+    }
+
+    string packed;
+    if (!readFile(path, packed)) {
+        cerr << "Error: cannot open " << path << "\n";
+        freeTree(root);
+        return false;
+    }
+
+    // walk the tree bit by bit
+    string result;
+    Node* cur = root;
+    for (size_t i = 0; i < packed.size() && result.size() < size; i++) {
+        unsigned char byte = packed[i];
+        for (int k = 7; k >= 0 && result.size() < size; k--) {
+            int bit = (byte >> k) & 1;
+            cur = bit ? cur->right : cur->left;
+            if (cur == nullptr) {
+                cerr << "Error: corrupted data\n";
+                freeTree(root);
+                return false;
+            }
+            if (isLeaf(cur)) {
+                result += (char)cur->ch;
+                cur = root;
+            }
+        }
+    }
+
+    string outPath = base + "_decompressed" + ext;
+    ofstream out(outPath, ios::binary);
+    if (!out) { cerr << "Error: cannot write " << outPath << "\n"; freeTree(root); return false; }
+    out.write(result.c_str(), result.size());
+
+    cout << "Created " << outPath << "\n";
+    freeTree(root);
+    return true;
+}
+
+// ---------- CLI ----------
+int main(int argc, char* argv[]) {
+    if (argc != 3) {
+        cerr << "Usage:\n"
+             << "  " << argv[0] << " -c inputfile\n"
+             << "  " << argv[0] << " -d filename.com\n";
+        return 1;
+    }
+
+    string mode = argv[1];
+    string file = argv[2];
+
+    bool ok = false;
+    if (mode == "-c")      ok = compress(file);
+    else if (mode == "-d") ok = decompress(file);
+    else cerr << "Unknown option: " << mode << "\n";
+
+    return ok ? 0 : 1;
+}

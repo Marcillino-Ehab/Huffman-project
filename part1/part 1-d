@@ -1,0 +1,43 @@
+int Build(long long freq[256])
+{
+    // ... fill the priority queue ...
+    int unique = pq.getSize();
+
+    //Special case: empty file, there is nothing to build
+    if (unique == 0)
+        return 0;
+    // ...
+}
+
+//Special case: empty file, the output is an empty file
+if (total == 0)
+    return 1;
+
+//A non-empty file must have at least one symbol
+if (unique == 0)
+    return -3;
+
+void GenerateCodes(HNode* recNode, string prefix)
+{
+    if (recNode == nullptr)
+        return;
+
+    if (recNode->left == nullptr && recNode->right == nullptr)
+    {
+        //A tree with only ONE leaf would give an empty code, so we force the code "0"
+        if (prefix.empty())
+            prefix = "0";
+        codes[recNode->symbol] = prefix;
+        return;
+    }
+    // ...
+}
+
+while (written < total && com.get(c))
+{
+    // ...
+    for (int b = 7; b >= 0 && written < total; b--)
+    {
+        // walk the tree and write the symbol, written++
+    }
+}

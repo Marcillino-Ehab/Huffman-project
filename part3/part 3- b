@@ -1,0 +1,28 @@
+// Repeatedly selects the two nodes with the lowest frequencies, merges them
+// under a new parent node, and puts the parent back in the queue.
+// Returns the root of the Huffman tree (nullptr if the queue was empty).
+PQNode* MergeLowest(PriorityQueue& pq)
+{
+	// EMPTY file: nothing to merge
+	if (pq.isEmpty())
+		return nullptr;
+
+	// Stops when only one node is left (that node is the root).
+	// ONE unique character: the loop never runs and the single leaf is the root.
+	while (pq.getSize() > 1)
+	{
+		// The two smallest nodes are always at the front of the sorted list
+		PQNode* a = pq.Dequeue();     // lowest frequency
+		PQNode* b = pq.Dequeue();     // second lowest frequency
+
+		// New parent: no character, frequency = sum of its two children
+		PQNode* parent = new PQNode('\0', a->freq + b->freq);
+		parent->left = a;
+		parent->right = b;
+
+		// Back into the queue, in its sorted place
+		pq.Enqueue(parent);
+	}
+
+	return pq.Dequeue();
+}

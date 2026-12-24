@@ -1,0 +1,45 @@
+#include <fstream>
+#include <string>
+
+// Writes the compressed bits to the .com file.
+// The last byte is padded with zero bits if it is incomplete.
+// Returns the number of padding bits that were added (0 to 7).
+int WriteCompressed(ifstream& in, ofstream& com, string codes[256])
+{
+	unsigned char buffer = 0;   // collects bits until it has 8
+	int bitCount = 0;           // how many bits are in the buffer now
+	char c;
+
+	while (in.get(c))
+	{
+		string code = codes[(unsigned char)c];
+
+		for (size_t i = 0; i < code.size(); i++)
+		{
+			// shift left and add the new bit ('0' or '1') on the right
+			buffer = (unsigned char)((buffer << 1) | (code[i] - '0'));
+			bitCount++;
+
+			// a full byte: write it and start a new one
+			if (bitCount == 8)
+			{
+				com.put((char)buffer);
+				buffer = 0;
+				bitCount = 0;
+			}
+		}
+	}
+
+	// PADDING: the last byte is incomplete, fill the rest with zeros.
+	// bitCount == 0 means the data ended exactly on a byte boundary
+	// (or the file was empty), so nothing is added.
+	int padding = 0;
+	if (bitCount > 0)
+	{
+		padding = 8 - bitCount;
+		buffer = (unsigned char)(buffer << padding);   // push the bits to the left
+		com.put((char)buffer);
+	}
+
+	return padding;
+}

@@ -1,0 +1,75 @@
+// ---------- inside class LinkedList ----------
+
+// Insert a node at the beginning of the list, O(1)
+void InsertFirst(PQNode* n)
+{
+	n->next = header;
+	header = n;
+
+	if (tail == nullptr)
+		tail = n;
+	count++;
+}
+
+// Insert a node at the end of the list, O(1) thanks to the tail pointer
+void InsertLast(PQNode* n)
+{
+	n->next = nullptr;
+
+	if (header == nullptr)
+	{
+		header = n;
+		tail = n;
+		count++;
+		return;
+	}
+
+	tail->next = n;
+	tail = n;
+	count++;
+}
+
+// Sorted insert: puts the node in its place so the list stays ascending by frequency
+// Time Complexity: O(N)
+void InsertSorted(PQNode* n)
+{
+	// Goes at the front if the list is empty or this node is the smallest
+	if (header == nullptr || n->freq < header->freq)
+	{
+		InsertFirst(n);
+		return;
+	}
+
+	// Otherwise walk until we find where it belongs
+	PQNode* it = header;
+	while (it->next != nullptr && it->next->freq <= n->freq)
+		it = it->next;
+
+	// Goes at the end
+	if (it->next == nullptr)
+	{
+		InsertLast(n);
+		return;
+	}
+
+	// Goes in the middle
+	n->next = it->next;
+	it->next = n;
+	count++;
+}
+
+// ---------- inside class PriorityQueue ----------
+
+// Enqueue an existing node (used for the newly created merged node)
+void Enqueue(PQNode* n)
+{
+	list.InsertSorted(n);
+}
+
+// ---------- where it is called, inside the merge loop ----------
+
+PQNode* parent = new PQNode('\0', a->freq + b->freq);
+parent->left = a;
+parent->right = b;
+
+pq.Enqueue(parent);   // insert the new node back into the queue

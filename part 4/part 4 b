@@ -1,0 +1,28 @@
+#include <fstream>
+#include <string>
+
+// Saves the generated codes in a separate file with the same name as the
+// input file plus the extension .cod   (document.txt -> document.txt.cod)
+//
+// Return values: 1 success, -2 can't create the .cod file
+int SaveCodes(const string& inputFile, string codes[256], long long freq[256],
+              long long total, int unique)
+{
+	string codName = inputFile + ".cod";
+
+	ofstream cod(codName.c_str());
+	if (!cod)
+		return -2;
+
+	// Header: original file size, number of unique symbols
+	// (an empty file writes "0" and "0" and nothing else)
+	cod << total << "\n" << unique << "\n";
+
+	// One line per symbol that appears in the file: <byte value> <code>
+	// (a file with one unique character writes a single line with the code "0")
+	for (int i = 0; i < 256; i++)
+		if (freq[i] > 0)
+			cod << i << " " << codes[i] << "\n";
+
+	return 1;
+}

@@ -1,0 +1,223 @@
+#include <iostream>
+using namespace std;
+
+// node used in the priority queue linked list
+struct PQNode
+{
+	unsigned char ch;
+	long long freq;
+	PQNode* next;
+
+	PQNode(unsigned char c = '\0', long long f = 0)
+	{
+		ch = c;
+		freq = f;
+		next = nullptr;
+	}
+};
+
+// Linked list (same style as the lecture LinkedList: header + tail)
+class LinkedList
+{
+private:
+	PQNode* header;
+	PQNode* tail;
+	int count;
+
+public:
+	LinkedList()
+	{
+		header = nullptr;
+		tail = nullptr;
+		count = 0;
+	}
+
+	// Frees all remaining PQNode elements in the list
+	~LinkedList()
+	{
+		PQNode* it = header;
+		while (it != nullptr)
+		{
+			PQNode* tmp = it->next;
+			delete it;
+			it = tmp;
+		}
+	}
+
+	PQNode* getHeader() const
+	{
+		return header;
+	}
+
+	bool isEmpty() const
+	{
+		return (header == nullptr);
+	}
+
+	int getSize() const
+	{
+		return count;
+	}
+
+	// This method is used to insert a node at the end of the list
+	// Time Complexity: O(1) thanks to the tail pointer
+	void InsertLast(PQNode* n)
+	{
+		n->next = nullptr;
+
+		// Special case: list is empty
+		if (header == nullptr)
+		{
+			header = n;
+			tail = n;
+			count++;
+			return;
+		}
+
+		tail->next = n;
+		tail = n;
+		count++;
+	}
+
+	// This method is used to insert a node at the beginning of the list
+	// Time Complexity: O(1)
+	void InsertFirst(PQNode* n)
+	{
+		n->next = header;
+		header = n;
+
+		if (tail == nullptr)
+			tail = n;
+		count++;
+	}
+
+	// Sorted insert: keeps the list ascending by frequency
+	// Time Complexity: O(N)
+	void InsertSorted(PQNode* n)
+	{
+		// Goes at the front if the list is empty or this node is the smallest
+		if (header == nullptr || n->freq < header->freq)
+		{
+			InsertFirst(n);
+			return;
+		}
+
+		// Otherwise walk until we find where it belongs
+		PQNode* it = header;
+		while (it->next != nullptr && it->next->freq <= n->freq)
+			it = it->next;
+
+		// Goes at the end
+		if (it->next == nullptr)
+		{
+			InsertLast(n);
+			return;
+		}
+
+		n->next = it->next;
+		it->next = n;
+		count++;
+	}
+
+	// Detaches the first node and returns it (the caller owns it now)
+	// Time Complexity: O(1)
+	PQNode* RemoveFirst()
+	{
+		if (header == nullptr)
+			return nullptr;
+
+		PQNode* tmp = header;
+		header = header->next;
+		tmp->next = nullptr;
+
+		if (header == nullptr)
+			tail = nullptr;
+		count--;
+
+		return tmp;
+	}
+
+	void Display() const
+	{
+		PQNode* it = header;
+		while (it != nullptr)
+		{
+			if (it->ch == ' ')
+				cout << "[Space]";
+			else if (it->ch == '\n')
+				cout << "\\n";
+			else if (it->ch == '\r')
+				cout << "\\r";
+			else if (it->ch == '\t')
+				cout << "\\t";
+			else
+				cout << it->ch;
+
+			cout << ":" << it->freq << " -> ";
+			it = it->next;
+		}
+		cout << "NULL\n";
+	}
+};
+
+// Priority queue built on top of the LinkedList (smallest freq first)
+class PriorityQueue
+{
+private:
+	LinkedList list;
+
+public:
+	bool isEmpty() const
+	{
+		return list.isEmpty();
+	}
+
+	int getSize() const
+	{
+		return list.getSize();
+	}
+
+	// Sorted insert: keep the list ascending by frequency
+	void Enqueue(unsigned char c, long long f)
+	{
+		list.InsertSorted(new PQNode(c, f));
+	}
+
+	// The smallest node is always at the front, so this is O(1)
+	PQNode* Dequeue()
+	{
+		return list.RemoveFirst();
+	}
+
+	void Display() const
+	{
+		list.Display();
+	}
+};
+
+// Standalone test for Part 2-A
+int main()
+{
+	PriorityQueue pq;
+
+	pq.Enqueue('a', 5);
+	pq.Enqueue('b', 2);
+	pq.Enqueue('c', 9);
+	pq.Enqueue('d', 1);
+
+	cout << "Sorted Priority Queue:\n";
+	pq.Display();
+
+	// Extract the smallest node from the front
+	PQNode* smallest = pq.Dequeue();
+	if (smallest != nullptr)
+	{
+		cout << "\nDequeued smallest: " << smallest->ch << ":" << smallest->freq << "\n";
+		delete smallest;
+	}
+
+	cout << "\nQueue after Dequeue:\n";
+	pq.Display();
+
+	return 0;
+}

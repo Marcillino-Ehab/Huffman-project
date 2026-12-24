@@ -1,0 +1,33 @@
+bool SaveCodes(const wstring& inputPath, const string codes[256],   int totalChars)
+{
+    filesystem::path codePath(inputPath);
+    codePath += L".cod";                       // document.txt -> document.txt.cod
+
+    ofstream outFile(codePath, ios::binary);
+
+    if (!outFile.is_open())
+    {
+        cerr << "Error: could not create the .cod file.\n";
+        return false;
+    }
+
+    int uniqueCount = 0;
+    for (int i = 0; i < 256; i++)
+        if (!codes[i].empty())
+            uniqueCount++;
+
+    outFile << totalChars << '\n' << uniqueCount << '\n';
+
+    for (int i = 0; i < 256; i++)
+        if (!codes[i].empty())
+            outFile << i << ' ' << codes[i] << '\n';
+
+    if (!outFile)
+    {
+        cerr << "Error while writing the .cod file.\n";
+        return false;
+    }
+
+    cout << "\nCodes saved to: " << codePath.string() << '\n';
+    return true;
+}

@@ -1,0 +1,28 @@
+//ai generated code
+wstring selectFile(bool forDecompress = false)
+{
+    wchar_t filename[MAX_PATH] = L"";
+
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+
+    // the user can switch between the filters from the dropdown
+    ofn.lpstrFilter =
+        L"All files (*.*)\0*.*\0"
+        L"Text files (*.txt)\0*.txt\0"
+        L"Compressed files (*.com)\0*.com\0";
+
+    // 1 = All files, 3 = Compressed files
+    ofn.nFilterIndex = forDecompress ? 3 : 1;
+
+    ofn.lpstrFile = filename;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrTitle = forDecompress ? L"Select a compressed (.com) file"
+                                   : L"Select a file to compress";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
+
+    if (GetOpenFileNameW(&ofn))
+        return wstring(filename);
+
+    return L"";
+}

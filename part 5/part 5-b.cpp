@@ -1,46 +1,28 @@
-#include <fstream>
-#include <string>
-
-using namespace std;
-
-// Part 5-b: pack encodedBits into inputFile.com (document.txt -> document.txt.com)
-// Returns: 1 success, -2 can't create .com, -3 write failed
-int WriteCompressedFile(const string& inputFile, const string& encodedBits)
+// 5.a + 5.b: encode the file and write full bytes to the .com file
+// returns the number of padding zeros added (0-7)
+int WriteCompressed(ifstream& in, ofstream& com, const string codes[256])
 {
-	string comName = inputFile + ".com";
+    int buffer = 0;       // collects bits until it has 8
+    int bitCount = 0;     // how many bits are in the buffer now
+    char c;
 
-	ofstream outFile(comName.c_str(), ios::binary);
-	if (!outFile.is_open())
-		return -2;
+    while (in.get(c))
+    {
+        const string& code = codes[c & 0xFF];
 
-	unsigned char buffer = 0;   // bits waiting to fill a full byte
-	int bitCount = 0;           // how many bits are currently in buffer
+        for (size_t i = 0; i < code.size(); i++)
+        {
+            buffer = ((buffer << 1) | (code[i] - '0')) & 0xFF;
+            bitCount++;
 
-	for (long long i = 0; i < (long long)encodedBits.length(); i++)
-	{
-		// shift left and put the new bit on the right
-		buffer = (buffer << 1) | (encodedBits[i] - '0');
-		bitCount++;
+            if (bitCount == 8)
+            {
+                com.put(static_cast<char>(buffer));
+                buffer = 0;
+                bitCount = 0;
+            }
+        }
+    }
 
-		// 8 bits collected -> write one byte
-		if (bitCount == 8)
-		{
-			outFile.put((char)buffer);
-			buffer = 0;
-			bitCount = 0;
-		}
-	}
-
-	// leftover bits (< 8): pad the right side with zeros and write the last byte
-	if (bitCount > 0)
-	{
-		buffer = (unsigned char)(buffer << (8 - bitCount));
-		outFile.put((char)buffer);
-	}
-
-	outFile.close();
-	if (!outFile.good())
-		return -3;
-
-	return 1;
+    return WritePadding(com, buffer, bitCount);       
 }

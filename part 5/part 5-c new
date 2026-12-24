@@ -1,0 +1,10 @@
+int WritePadding(ofstream& com, int buffer, int bitCount)
+{
+    if (bitCount == 0)
+        return 0;                              // already on a byte boundary
+
+    int padding = 8 - bitCount;
+    buffer = (buffer << padding) & 0xFF;
+    com.put(static_cast<char>(buffer));
+    return padding;
+}
